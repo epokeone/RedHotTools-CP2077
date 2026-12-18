@@ -6,6 +6,12 @@
 
 RedHotTools-CP2077 is an **unofficial community continuation** of [Red Hot Tools by Pavel Siberx](https://github.com/psiberx/cp2077-red-hot-tools). Build 07 targets Cyberpunk 2077 2.51 and adds direct NPC inspection to the existing World Inspector. The internal plugin remains `RedHotTools`.
 
+## Download
+
+- [RedHotTools-CP2077-2.51-Build07.zip](https://github.com/epokeone/RedHotTools-CP2077/releases/download/v1.3.0-build07/RedHotTools-CP2077-2.51-Build07.zip)
+- [Build 07 release page](https://github.com/epokeone/RedHotTools-CP2077/releases/tag/v1.3.0-build07)
+- [SHA256SUMS.txt](https://github.com/epokeone/RedHotTools-CP2077/releases/download/v1.3.0-build07/SHA256SUMS.txt)
+
 ## Origin and features
 
 The upstream project provides mod development tools and World Inspector. This build retains the Inspect, Scan, Watch, Lookup, Streaming, Settings and Hotkeys tabs, plus NPC Inspector. Direct targeting reads NPC EntityID, RecordID, appearance, components, mesh resource paths, mesh appearances and chunk masks through CET. NPC Inspector adds nine component filters, dynamic search, collapsible components, Expand All/Collapse All, Refresh/Clear and clipboard copy. The NPC remains selected when you look away while the entity exists.
@@ -16,7 +22,7 @@ Reference environment: Cyberpunk 2077 **2.51**, Cyber Engine Tweaks **1.39.0**, 
 
 ## Installation and removal
 
-Download `RedHotTools-CP2077-2.51-Build07.zip` from the prerelease, back up any current RedHotTools installation, then extract the archive into the Cyberpunk 2077 root directory. The archive contains `red4ext/plugins/RedHotTools/RedHotTools.dll` and `bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/`. Restart the game manually. To remove it, delete only those installed RedHotTools paths after checking that no other installation uses them; keep your own exports. [Detailed steps](docs/INSTALLATION.md).
+Download [RedHotTools-CP2077-2.51-Build07.zip](https://github.com/epokeone/RedHotTools-CP2077/releases/download/v1.3.0-build07/RedHotTools-CP2077-2.51-Build07.zip) from the prerelease, back up any current RedHotTools installation, then extract the archive into the Cyberpunk 2077 root directory. The archive contains `red4ext/plugins/RedHotTools/RedHotTools.dll` and `bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/`. Restart the game manually. To remove it, delete only those installed RedHotTools paths after checking that no other installation uses them; keep your own exports. [Detailed steps](docs/INSTALLATION.md).
 
 ## World Inspector and NPC Inspector
 

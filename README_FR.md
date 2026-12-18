@@ -6,6 +6,12 @@
 
 RedHotTools-CP2077 est une **continuation communautaire non officielle** de [Red Hot Tools de Pavel Siberx](https://github.com/psiberx/cp2077-red-hot-tools). Le Build 07 vise Cyberpunk 2077 2.51 et ajoute l'inspection directe des PNJ à World Inspector. Le nom interne du module reste `RedHotTools`.
 
+## Téléchargement
+
+- [RedHotTools-CP2077-2.51-Build07.zip](https://github.com/epokeone/RedHotTools-CP2077/releases/download/v1.3.0-build07/RedHotTools-CP2077-2.51-Build07.zip)
+- [Page de la release Build 07](https://github.com/epokeone/RedHotTools-CP2077/releases/tag/v1.3.0-build07)
+- [SHA256SUMS.txt](https://github.com/epokeone/RedHotTools-CP2077/releases/download/v1.3.0-build07/SHA256SUMS.txt)
+
 ## Fonctionnalités
 
 Les onglets Inspect, Scan, Watch, Lookup, Streaming, Settings et Hotkeys de World Inspector sont conservés. Le nouvel onglet NPC Inspector lit directement EntityID, RecordID, apparence, composants, chemins des meshes, Mesh Appearance et Chunk Mask via CET. Il propose neuf filtres, une recherche dynamique, des composants repliables, Expand All/Collapse All, Refresh, Clear et la copie dans le presse-papiers. La sélection est conservée lorsque le joueur regarde ailleurs, tant que l'entité existe.
@@ -16,7 +22,7 @@ Environnement de référence : Cyberpunk 2077 **2.51**, Cyber Engine Tweaks **1.
 
 ## Installation et désinstallation
 
-Télécharger la préversion `RedHotTools-CP2077-2.51-Build07.zip`, sauvegarder l'installation RedHotTools existante, puis extraire l'archive à la racine du jeu. Elle fournit `red4ext/plugins/RedHotTools/RedHotTools.dll` et `bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/`. Pour désinstaller, supprimer seulement ces chemins RedHotTools après vérification, en conservant ses exports. Voir [les étapes détaillées](docs/INSTALLATION.md).
+Télécharger la préversion [RedHotTools-CP2077-2.51-Build07.zip](https://github.com/epokeone/RedHotTools-CP2077/releases/download/v1.3.0-build07/RedHotTools-CP2077-2.51-Build07.zip), sauvegarder l'installation RedHotTools existante, puis extraire l'archive à la racine du jeu. Elle fournit `red4ext/plugins/RedHotTools/RedHotTools.dll` et `bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/`. Pour désinstaller, supprimer seulement ces chemins RedHotTools après vérification, en conservant ses exports. Voir [les étapes détaillées](docs/INSTALLATION.md).
 
 ## World Inspector et NPC Inspector
 
