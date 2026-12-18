@@ -108,9 +108,6 @@ protected:
     static void OnWindowDestruct(Red::inkWindow* aWindow);
     static void OnWindowToggleInput(Red::inkWindow* aWindow, bool aEnabled);
     static void OnPointerHandlerReset(Red::inkPointerHandler* aHandler, int32_t* aArea);
-    static void OnPointerHandlerOverride(Red::inkPointerHandler* aHandler,
-                                         const Red::SharedPtr<Red::inkPointerHandler>& aOverride,
-                                         int32_t aIndex);
     static void OnWidgetDraw(Red::inkWidget* aWidget, Red::inkWidgetContext& aContext);
 
     bool CollectHoveredWidgets(Red::DynArray<InkWidgetExtendedData>& aOut,

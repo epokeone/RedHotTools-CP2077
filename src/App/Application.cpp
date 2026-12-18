@@ -11,8 +11,11 @@
 #include "App/Shared/ResourcePathRegistry.hpp"
 #include "App/Tweaks/TweakLoader.hpp"
 #include "App/Tweaks/TweakWatcher.hpp"
+#if !defined(RHT_BUILD04_LITE)
 #include "App/UI/InkWidgetCollector.hpp"
+#endif
 #include "App/World/WorldNodeRegistry.hpp"
+#include "Core/Facades/Log.hpp"
 #include "Core/Foundation/RuntimeProvider.hpp"
 #include "Support/MinHook/MinHookProvider.hpp"
 #include "Support/RED4ext/RED4extProvider.hpp"
@@ -47,5 +50,25 @@ App::Application::Application(HMODULE aHandle, const RED4ext::v1::Sdk* aSdk)
 
     Register<App::ResourcePathRegistry>(Env::KnownHashesPath());
     Register<App::WorldNodeRegistry>();
+#if defined(RHT_BUILD04_LITE)
+    Core::Log::Info("[Build04Lite] feature=ArchiveLoader status=enabled");
+    Core::Log::Info("[Build04Lite] feature=ArchiveWatcher status=enabled");
+    Core::Log::Info("[Build04Lite] feature=ResourceLogger status=enabled");
+    Core::Log::Info("[Build04Lite] feature=ScriptLoader status=enabled");
+    Core::Log::Info("[Build04Lite] feature=ScriptWatcher status=enabled");
+    Core::Log::Info("[Build04Lite] feature=ScriptLogger status=enabled");
+    Core::Log::Info("[Build04Lite] feature=ScriptReporter status=enabled");
+    Core::Log::Info("[Build04Lite] feature=ObjectRegistry status=enabled");
+    Core::Log::Info("[Build04Lite] feature=TweakLoader status=enabled");
+    Core::Log::Info("[Build04Lite] feature=TweakWatcher status=enabled");
+    Core::Log::Info("[Build04Lite] feature=ResourcePathRegistry status=enabled");
+    Core::Log::Info("[Build04Lite] feature=WorldNodeRegistry status=enabled");
+    Core::Log::Info("[Build04Lite] feature=WorldInspector status=enabled detail=GamePhysics StaticBounds NPCEntityTargeting");
+    Core::Log::Info("[Build04Lite] feature=InkWidgetCollector status=disabled reason=2.51 address IDs unresolved");
+    Core::Log::Info("[Build04Lite] feature=InkInspector status=disabled reason=collector unavailable");
+    Core::Log::Info("[Build04Lite] feature=WidgetPicker status=disabled reason=InkInspector unavailable");
+    Core::Log::Info("[Build04Lite] feature=PointerOverride status=disabled reason=InkWidgetCollector excluded");
+#else
     Register<App::InkWidgetCollector>();
+#endif
 }

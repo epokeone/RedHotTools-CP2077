@@ -82,7 +82,7 @@ inline const inkDrawContext* inkDrawContext::Resolve(const Handle<inkWidget>& aW
 
     if (parentWidget)
     {
-        const auto& drawContexts = *Raw::inkWidget::DrawContexts::Ref(parentWidget);
+        const auto& drawContexts = *Core::OffsetPtr<0x1D0, DynArray<inkDrawContext>*>::Ref(parentWidget);
         for (const auto& drawContext : drawContexts)
         {
             if (drawContext.widget.instance == aWidget)

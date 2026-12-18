@@ -400,7 +400,7 @@ addEventCallback('onUpdate', Cron.Update)
 
 loadModules({
     'modules/world',
-    'modules/ink',
+    -- Build 03 Lite excludes the INK inspector and widget picker.
     'modules/hot',
 })
 

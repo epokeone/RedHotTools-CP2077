@@ -9,6 +9,7 @@ local PersistentState = require('libs/PersistentState')
 local Enumeration = require('libs/Enumeration')
 local ImGuiEx = require('libs/ImGuiEx')
 local MathEx = require('libs/MathEx')
+local NPCTools = require('libs/NPCInspectorTools')
 
 -- Utils --
 
@@ -30,6 +31,36 @@ local function firstNotEmpty(...)
     return nil
 end
 
+local npcDiagnostics = {
+    lastTargetKey = nil,
+    lastTargetComponents = nil,
+    lastDisplayedKey = nil,
+    lastMode = nil,
+    lastResolverStatus = nil,
+}
+
+local function npcLog(stage, message)
+    print(('[RedHotTools][NPC Inspector] %s | %s'):format(stage, message or ''))
+end
+
+local function npcLogOnce(key, stage, message)
+    if npcDiagnostics[key] ~= message then
+        npcDiagnostics[key] = message
+        npcLog(stage, message)
+    end
+end
+
+local function npcString(value)
+    if value == nil then
+        return '<nil>'
+    end
+    local ok, unwrapped = pcall(function() return value.value end)
+    if ok and unwrapped ~= nil then
+        value = unwrapped
+    end
+    return tostring(value)
+end
+
 -- Game Systems --
 
 local cameraSystem
@@ -48,8 +79,8 @@ end
 
 -- User State --
 
-local MainTab = Enumeration('None', 'Inspect', 'Scan', 'Watch', 'Lookup', 'Streaming', 'Settings', 'Hotkeys')
-local TargetingMode = Enumeration('GamePhysics', 'StaticBounds')
+local MainTab = Enumeration('None', 'Inspect', 'NPCInspector', 'Scan', 'Watch', 'Lookup', 'Streaming', 'Settings', 'Hotkeys')
+local TargetingMode = Enumeration('GamePhysics', 'StaticBounds', 'NPCEntityTargeting')
 local CollisionGranularity = Enumeration('Actor', 'Shape')
 local OutlineMode = Enumeration('ForSupportedTargets', 'Never')
 local BoundingBoxMode = Enumeration('Always', 'ForStaticTargets', 'ForInvisibleTargets', 'Never')
@@ -116,6 +147,158 @@ local targeting = {
     collisionGroups = require(modulePath .. '/data/collision-groups'),
 }
 
+local npcInspector = {
+    snapshot = nil,
+    scanResults = {},
+    scanTag = 'EpokeRedHotTools',
+    scanRadius = 30.0,
+    filter = 'All Components', search = '', expandState = nil,
+    exportDir = modulePath .. '/../../Exports', exportMessage = '',
+}
+
+local function npcTry(stage, callback)
+    local ok, value = pcall(callback)
+    if not ok then
+        npcLog(stage, 'error=' .. tostring(value))
+        return nil
+    end
+    return value
+end
+
+function npcInspector.collectEntity(entity)
+    local className = npcTry('entity-class', function() return entity:GetClassName() end)
+    local entityID = npcTry('entity-id', function() return entity:GetEntityID().hash end)
+    local recordID = npcTry('record-id', function() return entity:GetRecordID() end)
+    local appearance = npcTry('appearance', function() return entity:GetCurrentAppearanceName() end)
+    local components = npcTry('components', function() return entity:GetComponents() end) or {}
+
+    local displayName = npcTry('display-name', function() return entity:GetDisplayName() end)
+    if not displayName or npcString(displayName) == '' then
+        displayName = npcTry('localized-name', function()
+            local key = TDB.GetLocKey(recordID .. '.displayName')
+            return Game.GetLocalizedTextByKey(key)
+        end)
+    end
+
+    local componentRows = {}
+    for index, component in ipairs(components) do
+        local componentName = npcTry('component-name', function() return component:GetName() end)
+        local componentClass = npcTry('component-class', function() return component:GetClassName() end)
+        local meshPath
+        local meshAppearance
+        local chunkMask
+
+        pcall(function()
+            if component.mesh and component.mesh.hash then
+                meshPath = RedHotTools.GetResourcePath(component.mesh.hash)
+                meshAppearance = component.meshAppearance
+                chunkMask = component.chunkMask
+            end
+        end)
+
+        componentRows[#componentRows + 1] = {
+            index = index,
+            name = npcString(componentName),
+            className = npcString(componentClass),
+            meshPath = meshPath and tostring(meshPath) or nil,
+            meshAppearance = meshAppearance and npcString(meshAppearance) or nil,
+            chunkMask = chunkMask ~= nil and tostring(chunkMask) or nil,
+            component = component,
+        }
+        local row = componentRows[#componentRows]
+        row.category = NPCTools.category(row)
+        local stateOK, state = pcall(function() return component:IsEnabled() end)
+        row.state = stateOK and tostring(state) or nil
+        local materialsOK, materials = pcall(function() return component.materials end)
+        row.materials = materialsOK and materials and tostring(materials) or nil
+        local transformOK, transform = pcall(function() return component.localTransform end)
+        row.localTransform = transformOK and transform and tostring(transform) or nil
+        local resourcesOK, resources = pcall(function() return component.morphResource end)
+        row.associatedResources = resourcesOK and resources and tostring(resources) or nil
+    end
+
+    return {
+        entity = entity,
+        name = displayName and npcString(displayName) or npcString(recordID),
+        className = npcString(className),
+        entityID = entityID and tostring(entityID) or '<nil>',
+        recordID = recordID and tostring(recordID) or '<nil>',
+        appearance = npcString(appearance),
+        components = componentRows,
+        componentCount = #components,
+        entityTemplatePath = npcTry('entity-template', function()
+            return tostring(RedHotTools.GetResourcePath(RedHotTools.GetEntityTemplatePath(entity).hash))
+        end),
+    }
+end
+
+function npcInspector.inspectTargeted()
+    local player = npcTry('player-detect', function() return GetPlayer() end)
+    if not IsDefined(player) then
+        npcLog('player-detect', 'player=nil')
+        return nil
+    end
+
+    npcLog('player-detect', 'player=defined')
+    local entity = npcTry('look-at-object', function() return Game.GetTargetingSystem():GetLookAtObject(player) end)
+    if not IsDefined(entity) then
+        npcLog('look-at-object', 'result=nil')
+        return nil
+    end
+
+    local snapshot = npcInspector.collectEntity(entity)
+    npcLog('look-at-object', 'result=defined')
+    npcLog('entity-class', snapshot.className)
+    npcLog('entity-id', snapshot.entityID)
+    npcLog('record-id', snapshot.recordID)
+    npcLog('appearance', snapshot.appearance)
+    npcLog('component-count', tostring(snapshot.componentCount))
+    npcInspector.snapshot = snapshot
+    npcLog('direct-inspector', 'snapshot-created; resolver=not-used')
+    return snapshot
+end
+
+function npcInspector.scanTaggedEntities()
+    local tag = npcInspector.scanTag
+    if not tag or tag == '' then
+        npcLog('dynamic-scan', 'missing-tag')
+        npcInspector.scanResults = {}
+        return
+    end
+
+    local system = npcTry('dynamic-system', function() return Game.GetDynamicEntitySystem() end)
+    if not system then
+        system = npcTry('dynamic-system-fallback', function() return GameInstance.GetDynamicEntitySystem() end)
+    end
+    if not system then
+        npcLog('dynamic-system', 'unavailable; Codeware DynamicEntitySystem is required')
+        npcInspector.scanResults = {}
+        return
+    end
+
+    local entities = npcTry('dynamic-scan', function() return system:GetTagged(StringToName(tag)) end) or {}
+    local player = npcTry('dynamic-scan-player', function() return GetPlayer() end)
+    local origin = IsDefined(player) and ToVector4(player:GetWorldPosition()) or nil
+    local results = {}
+
+    for _, entity in ipairs(entities) do
+        if IsDefined(entity) then
+            local isNPC = npcTry('dynamic-scan-filter', function() return entity:IsA('NPCPuppet') end)
+            if isNPC then
+                local position = npcTry('dynamic-scan-position', function() return ToVector4(entity:GetWorldPosition()) end)
+                local distance = origin and position and Vector4.Distance(origin, position) or math.huge
+                if distance <= npcInspector.scanRadius then
+                    results[#results + 1] = npcInspector.collectEntity(entity)
+                    results[#results].distance = distance
+                end
+            end
+        end
+    end
+
+    npcInspector.scanResults = results
+    npcLog('dynamic-scan', ('tag=%s tagged=%d nearbyNPCs=%d radius=%.1f'):format(tag, #entities, #results, npcInspector.scanRadius))
+end
+
 function targeting.initialize()
     for _, collision in ipairs(targeting.collisionGroups) do
         collision.name = StringToName(collision.name)
@@ -127,6 +310,9 @@ function targeting.initialize()
 
     GameSession.OnEnd(function()
         targeting.ready = false
+        npcInspector.snapshot = nil
+        npcInspector.scanResults = {}
+        npcInspector.exportMessage = ''
     end)
 
     GameSession.OnPause(function()
@@ -176,9 +362,82 @@ function targeting.getCameraData(distance)
 end
 
 function targeting.getLookAtTargets(maxDistance)
-	if not targeting.ready or not inspectionSystem:IsReady() then
+    local npcMode = userState.targetingMode == TargetingMode.NPCEntityTargeting
+
+    if not targeting.ready then
+        if npcMode then
+            npcLogOnce('sessionGate', 'targeting-gate', 'session=not-ready')
+        end
         return
+    end
+
+    if npcMode then
+        local readyOK, worldInspectorReady = pcall(function() return inspectionSystem:IsReady() end)
+        local readiness = readyOK and tostring(worldInspectorReady) or 'error:' .. tostring(worldInspectorReady)
+        if readyOK then
+            readiness = tostring(worldInspectorReady)
+        end
+        npcLogOnce('worldInspectorReadiness', 'world-inspector-gate',
+            'IsReady=' .. readiness .. '; direct targeting continues independently')
+
+        local player = npcTry('player-detect', function() return GetPlayer() end)
+        if not IsDefined(player) then
+            npcLogOnce('playerState', 'player-detect', 'player=nil')
+            return
+        end
+        npcLogOnce('playerState', 'player-detect', 'player=defined')
+
+        local ok, entity = pcall(function() return targetingSystem:GetLookAtObject(player) end)
+        if not ok then
+            npcLogOnce('lookAtState', 'look-at-object', 'error=' .. tostring(entity))
+            return
+        end
+        if not IsDefined(entity) then
+            npcLogOnce('lookAtState', 'look-at-object', 'result=nil')
+            npcDiagnostics.lastTargetKey = nil
+            npcDiagnostics.lastTargetComponents = nil
+            return
+        end
+        npcLogOnce('lookAtState', 'look-at-object', 'result=defined')
+
+        local className = npcTry('entity-class', function() return entity:GetClassName() end)
+        local entityID = npcTry('entity-id', function() return entity:GetEntityID().hash end)
+        local recordID = npcTry('record-id', function() return entity:GetRecordID() end)
+        local appearance = npcTry('appearance', function() return entity:GetCurrentAppearanceName() end)
+        local targetKey = tostring(entityID or RedHotTools.GetObjectHash(entity))
+        local components = npcDiagnostics.lastTargetKey == targetKey and npcDiagnostics.lastTargetComponents or nil
+        if not components then
+            components = npcTry('components', function() return entity:GetComponents() end) or {}
+        end
+        if targetKey ~= npcDiagnostics.lastTargetKey then
+            npcDiagnostics.lastTargetKey = targetKey
+            npcDiagnostics.lastTargetComponents = components
+            npcLog('entity-class', npcString(className))
+            npcLog('entity-id', tostring(entityID))
+            npcLog('record-id', tostring(recordID))
+            npcLog('appearance', npcString(appearance))
+            npcLog('component-count', tostring(#components))
+            npcLog('normalization', 'entity reference and direct component list normalized')
+        end
+
+        return {
+            {
+                resolved = true,
+                hash = RedHotTools.GetObjectHash(entity),
+                entity = Ref.Weak(entity),
+                distance = Vector4.Distance(ToVector4(player:GetWorldPosition()), ToVector4(entity:GetWorldPosition())),
+                directEntityComponents = true,
+                entityClassName = className,
+                recordID = recordID,
+                appearanceName = appearance,
+                entityComponents = components,
+            }
+        }
 	end
+
+    if not inspectionSystem:IsReady() then
+        return
+    end
 
 	if maxDistance == nil then
         maxDistance = userState.targetingDistance
@@ -501,13 +760,29 @@ local resolving = {
     nodeGroupMapping = require(modulePath .. '/data/target-group-mapping'),
 }
 
-function resolving.resolveComponents(entity)
-    local components = {}
+local function unwrapValue(value)
+    if value == nil then
+        return nil
+    end
 
-    for _, component in ipairs(RedHotTools.GetEntityComponents(entity)) do
+    local ok, unwrapped = pcall(function() return value.value end)
+    if ok and unwrapped ~= nil then
+        return unwrapped
+    end
+
+    return value
+end
+
+function resolving.resolveComponents(entity, directComponents)
+    local components = {}
+    local sourceComponents = directComponents or RedHotTools.GetEntityComponents(entity)
+
+    for _, component in ipairs(sourceComponents) do
+        local componentClassName = unwrapValue(component:GetClassName())
+        local componentName = unwrapValue(component:GetName())
         local data = {
-            componentType = component:GetClassName().value,
-            componentName = component:GetName().value,
+            componentType = componentClassName,
+            componentName = componentName,
             componentID = RedHotTools.GetCRUIDHash(component.id),
             sourcePath = RedHotTools.GetResourcePath(RedHotTools.GetComponentSourceHash(component)),
             sourceAppearance = RedHotTools.GetComponentSourceDefinition(component).value,
@@ -661,24 +936,27 @@ function resolving.fillTargetEntityData(target, data)
     if IsDefined(target.entity) then
         local entity = target.entity
         data.entityID = entity:GetEntityID().hash
-        data.entityType = entity:GetClassName().value
+        data.entityType = unwrapValue(target.entityClassName or entity:GetClassName())
 
         local templatePath = RedHotTools.GetEntityTemplatePath(entity)
         data.templatePath = RedHotTools.GetResourcePath(templatePath.hash)
-        data.appearanceName = entity:GetCurrentAppearanceName().value
+        data.appearanceName = unwrapValue(target.appearanceName or entity:GetCurrentAppearanceName())
 
         data.inventory = {}
 
-        if entity:IsA('gameObject') then
-            local recordID = entity:GetTDBID()
-            if TDBID.IsValid(recordID) then
-                data.recordID = recordID.value
-                local vendorID = TweakDB:GetFlat(TweakDBID.new(recordID, '.vendorID'))
-                if TDBID.IsValid(vendorID) then
-                    data.vendorID = vendorID.value
-                end
+        local recordID = target.recordID
+        if not recordID and entity:IsA('gameObject') then
+            recordID = entity:GetTDBID()
+        end
+        if recordID and TDBID.IsValid(recordID) then
+            data.recordID = unwrapValue(recordID)
+            local vendorID = TweakDB:GetFlat(TweakDBID.new(recordID, '.vendorID'))
+            if TDBID.IsValid(vendorID) then
+                data.vendorID = vendorID.value
             end
+        end
 
+        if entity:IsA('gameObject') then
             local success, items = transactionSystem:GetItemList(entity)
             if success then
                 for _, item in ipairs(items) do
@@ -702,7 +980,7 @@ function resolving.fillTargetEntityData(target, data)
             end
         end
 
-        data.components = resolving.resolveComponents(entity)
+        data.components = resolving.resolveComponents(entity, target.directEntityComponents and target.entityComponents)
         data.attachments = resolving.resolveAttachments(entity)
         data.visualTags = resolving.resolveVisualTags(entity)
 
@@ -728,7 +1006,7 @@ function resolving.fillTargetEntityData(target, data)
 end
 
 function resolving.fillTargetCommunityData(target, data)
-    if IsDefined(target.entity) then
+    if IsDefined(target.entity) and not target.directEntityComponents then
         local communityData = inspectionSystem:ResolveCommunityEntryDataFromEntityID(target.entity:GetEntityID().hash)
         if communityData.sectorHash ~= 0 then
             data.communityRegistryPath = RedHotTools.GetResourcePath(communityData.sectorHash)
@@ -741,6 +1019,9 @@ function resolving.fillTargetCommunityData(target, data)
             data.communityEntryIndex = communityData.entryIndex
             data.communityEntryCount = communityData.entryCount
         end
+    elseif target.directEntityComponents then
+        npcLogOnce('worldNodeCommunitySkip', 'world-node-community',
+            'skipped for direct entity target=' .. tostring(target.hash))
     end
 end
 
@@ -1021,7 +1302,7 @@ function resolving.fillTargetHash(target, data)
 end
 
 function resolving.expandTarget(target)
-    if IsDefined(target.entity) and not IsDefined(target.nodeDefinition) then
+    if IsDefined(target.entity) and not IsDefined(target.nodeDefinition) and not target.directEntityComponents then
         local entityID = target.entity:GetEntityID().hash
         local nodeID
 
@@ -1292,6 +1573,10 @@ end
 
 function inspector.updateTargetsFromLookAt(targets)
     if not targets or #targets == 0 then
+        if userState.targetingMode == TargetingMode.NPCEntityTargeting then
+            npcLogOnce('transmissionState', 'transmission', 'target-list-empty')
+            npcLogOnce('resolverStatus', 'resolver-result', 'not-run; no normalized target')
+        end
         inspector.targets = {}
         inspector.results = {}
         inspector.active = nil
@@ -1318,6 +1603,10 @@ function inspector.updateTargetsFromLookAt(targets)
     end
 
     if not targets or #targets == 0 then
+        if userState.targetingMode == TargetingMode.NPCEntityTargeting then
+            npcLogOnce('transmissionState', 'transmission', 'targets-removed-before-resolver')
+            npcLogOnce('resolverStatus', 'resolver-result', 'not-run; no targets remain')
+        end
         inspector.targets = {}
         inspector.results = {}
         inspector.active = nil
@@ -1337,8 +1626,17 @@ function inspector.updateTargetsFromLookAt(targets)
 
     local results = {}
     for _, target in ipairs(targets) do
-        local result = resolving.resolveTargetData(target)
-        if result then
+        if userState.targetingMode == TargetingMode.NPCEntityTargeting then
+            npcLogOnce('transmissionState', 'transmission',
+                'normalized-target=' .. tostring(target.hash) .. ' sent-to-WorldInspector-resolver')
+        end
+        local ok, result = pcall(resolving.resolveTargetData, target)
+        if userState.targetingMode == TargetingMode.NPCEntityTargeting then
+            local status = ok and result and ('target=' .. tostring(target.hash) .. '; success; entity=' .. tostring(IsDefined(result.entity)) ..
+                '; components=' .. tostring(result.numComponents or 0)) or ('failed; ' .. tostring(result))
+            npcLogOnce('resolverStatus', 'resolver-result', status)
+        end
+        if ok and result then
             table.insert(results, result)
         end
     end
@@ -1435,6 +1733,13 @@ end
 function inspector.update(filter)
     inspector.updateTargetsFromLookAt(targeting.getLookAtTargets())
     inspector.filterTarget(filter)
+
+    if userState.targetingMode == TargetingMode.NPCEntityTargeting then
+        local selected = inspector.active and inspector.results[inspector.active] or nil
+        npcLogOnce('filterResult', 'filter-result', selected and
+            ('selected=' .. tostring(selected.hash) .. '; filter=' .. tostring(filter or '')) or
+            ('no-active-result; filter=' .. tostring(filter or '')))
+    end
 
     if userState.highlightInspectorResult and inspector.active and not targeting.paused then
         highlighting.setTarget(inspector.results[inspector.active])
@@ -1779,7 +2084,17 @@ local viewState = {
     inspectorFilter = '',
     inspectorFilterActive = nil,
     watcherFilter = '',
+    tabRenderErrors = {},
 }
+
+local function logTabRenderError(tab, stage, err)
+    local key = tostring(tab) .. ':' .. stage
+    local message = tostring(err)
+    if viewState.tabRenderErrors[key] ~= message then
+        viewState.tabRenderErrors[key] = message
+        print(('[RedHotTools][World Inspector UI] tab=%s stage=%s error=%s'):format(tostring(tab), stage, message))
+    end
+end
 
 local viewStyle = {
     labelTextColor = 0xFFA5A19B,
@@ -1819,6 +2134,7 @@ end
 
 function view.initializeData()
     view.targetingModeOptions = ImGuiEx.BuildComboOptions(TargetingMode.values, true)
+    view.targetingModeOptions[3] = 'NPC / Entity Targeting'
     view.collisionGranularityOptions = ImGuiEx.BuildComboOptions(CollisionGranularity.values, true)
     view.outlineModeOptions = ImGuiEx.BuildComboOptions(OutlineMode.values)
     view.markerModeOptions = ImGuiEx.BuildComboOptions(MarkerMode.values)
@@ -2557,8 +2873,171 @@ end
 
 -- GUI :: Inspector --
 
+local function npcCopy(value)
+    local ok, err = pcall(function() ImGui.SetClipboardText(tostring(value or 'N/A')) end)
+    if not ok then npcLog('clipboard-error', tostring(err)) end
+end
+
+local function npcExportImpl(kind, rows)
+    local snapshot = npcInspector.snapshot
+    if not snapshot then npcInspector.exportMessage = 'Export failed: no NPC selected'; return end
+    local base = (snapshot.recordID ~= '<nil>' and snapshot.recordID or snapshot.name):gsub('[^%w_%-]', '_')
+    if base == '' then base = 'NPC' end
+    local stamp = os.date('%Y%m%d_%H%M%S')
+    local ext = (kind == 'CSV' and 'csv') or (kind == 'TXT' or kind == 'Mesh List') and 'txt' or 'json'
+    local suffix = kind:gsub('[^%w]', '_'):lower()
+    local content
+    if kind == 'CSV' then content = NPCTools.csv(rows)
+    elseif kind == 'TXT' then content = NPCTools.txt(snapshot, rows)
+    elseif kind == 'Mesh List' then content = NPCTools.meshList(rows)
+    elseif kind == 'WolvenKit' then content = NPCTools.json(NPCTools.wolvenkit(snapshot, rows))
+    else content = NPCTools.json(NPCTools.document(snapshot, rows)) end
+    local root = npcInspector.exportDir:gsub('[/\\]+$', '')
+    for i = 0, 999 do
+        local path = ('%s/%s_%s_%s%s.%s'):format(root, base, stamp, suffix, i == 0 and '' or '_' .. i, ext)
+        local existing = io.open(path, 'rb')
+        if existing then existing:close() else
+            local file, err = io.open(path, 'wb')
+            if not file then
+                npcInspector.exportMessage = 'Export failed: ' .. tostring(err)
+                print('[RedHotTools][Export] ' .. npcInspector.exportMessage)
+                return
+            end
+            local ok, writeErr = file:write(content)
+            file:close()
+            npcInspector.exportMessage = ok and ('Export saved: ' .. path) or ('Export failed: ' .. tostring(writeErr))
+            print('[RedHotTools][Export] ' .. npcInspector.exportMessage)
+            return
+        end
+    end
+    npcInspector.exportMessage = 'Export failed: no free filename'
+end
+
+local function npcExport(kind, rows)
+    local ok, err = pcall(npcExportImpl, kind, rows)
+    if not ok then
+        npcInspector.exportMessage = 'Export failed: ' .. tostring(err)
+        print('[RedHotTools][Export] ' .. npcInspector.exportMessage)
+    end
+end
+
+function view.drawNPCInspectorContent()
+    if npcInspector.snapshot then
+        local ok, defined = pcall(IsDefined, npcInspector.snapshot.entity)
+        if not ok or not defined then
+            npcInspector.snapshot = nil
+            npcInspector.exportMessage = 'Selected NPC no longer exists'
+        end
+    end
+    ImGui.Text('NPC IDENTIFICATION')
+    if ImGui.Button('Inspect Targeted NPC') then
+        npcLog('button', 'Inspect Targeted NPC clicked')
+        npcInspector.inspectTargeted()
+    end
+    ImGui.SameLine()
+    if ImGui.Button('Refresh') and npcInspector.snapshot then
+        if IsDefined(npcInspector.snapshot.entity) then
+            npcInspector.snapshot = npcInspector.collectEntity(npcInspector.snapshot.entity)
+        else npcInspector.exportMessage = 'NPC no longer exists'; npcInspector.snapshot = nil end
+    end
+    ImGui.SameLine()
+    if ImGui.Button('Clear') then npcInspector.snapshot = nil; npcInspector.exportMessage = '' end
+    local snapshot = npcInspector.snapshot
+    if snapshot then
+        local displayKey = 'direct:' .. snapshot.entityID
+        if displayKey ~= npcDiagnostics.lastDisplayedKey then
+            npcDiagnostics.lastDisplayedKey = displayKey
+            npcLog('final-display', 'NPC Inspector visible=true entityID=' .. snapshot.entityID ..
+                ' components=' .. tostring(snapshot.componentCount))
+        end
+        ImGui.TextWrapped('Name: ' .. tostring(snapshot.name))
+        ImGui.TextWrapped('Class: ' .. tostring(snapshot.className))
+        ImGui.TextWrapped('EntityID: ' .. tostring(snapshot.entityID))
+        ImGui.TextWrapped('RecordID: ' .. tostring(snapshot.recordID))
+        ImGui.TextWrapped('Appearance: ' .. tostring(snapshot.appearance))
+        ImGui.Text(('Components: %d'):format(snapshot.componentCount))
+        if ImGui.Button('Copy EntityID') then npcCopy(snapshot.entityID) end
+        ImGui.SameLine(); if ImGui.Button('Copy RecordID') then npcCopy(snapshot.recordID) end
+        ImGui.SameLine(); if ImGui.Button('Copy Appearance') then npcCopy(snapshot.appearance) end
+    else
+        ImGui.TextWrapped('No snapshot yet. Aim at an NPC or entity, then choose Inspect Targeted NPC.')
+    end
+    ImGui.Separator()
+    ImGui.Text('FILTERS AND SEARCH')
+    local filterIndex = 1
+    for i, label in ipairs(NPCTools.filters) do if label == npcInspector.filter then filterIndex = i; break end end
+    local nextIndex, changed = ImGui.Combo('Component Filter', filterIndex - 1, NPCTools.filters, #NPCTools.filters)
+    if changed then npcInspector.filter = NPCTools.filters[nextIndex + 1] end
+    local search, searchChanged = ImGui.InputTextWithHint('##NPCSearch', 'Name, class, mesh path, appearance', npcInspector.search, 256)
+    if searchChanged then npcInspector.search = search end
+    ImGui.SameLine(); if ImGui.Button('Clear Search') then npcInspector.search = '' end
+    local rows = snapshot and NPCTools.filtered(snapshot.components, npcInspector.filter, npcInspector.search) or {}
+    ImGui.Text(('Matching components: %d / %d'):format(#rows, snapshot and snapshot.componentCount or 0))
+    ImGui.Separator()
+    ImGui.Text('COMPONENT LIST')
+    if ImGui.Button('Expand All') then npcInspector.expandState = true end
+    ImGui.SameLine(); if ImGui.Button('Collapse All') then npcInspector.expandState = false end
+    ImGui.BeginChild('##RHT:NPCInspector:Components', 0, 240 * viewStyle.viewScale)
+    local listOK, listErr = pcall(function()
+    for _, c in ipairs(rows) do
+        if npcInspector.expandState ~= nil then ImGui.SetNextItemOpen(npcInspector.expandState) end
+        local open = ImGui.TreeNodeEx(('%03d | %s | %s##npc%d'):format(c.index,c.className,c.name,c.index), ImGuiTreeNodeFlags.SpanFullWidth)
+        if open then
+            local ok, err = pcall(function()
+                ImGui.TextWrapped('Index: '..c.index..' | Name: '..c.name..' | Class: '..c.className)
+                ImGui.TextWrapped('Mesh Resource Path: '..NPCTools.value(c.meshPath))
+                ImGui.TextWrapped('Mesh Appearance: '..NPCTools.value(c.meshAppearance))
+                ImGui.Text('Chunk Mask decimal: '..NPCTools.chunkDecimal(c.chunkMask))
+                ImGui.Text('Chunk Mask hexadecimal: '..NPCTools.chunkHex(c.chunkMask))
+                ImGui.Text('State: '..NPCTools.value(c.state))
+                ImGui.TextWrapped('Materials: '..NPCTools.value(c.materials))
+                ImGui.TextWrapped('Local Transform: '..NPCTools.value(c.localTransform))
+                ImGui.TextWrapped('Associated Resources: '..NPCTools.value(c.associatedResources))
+                if ImGui.Button('Copy Component Name##'..c.index) then npcCopy(c.name) end
+                ImGui.SameLine(); if ImGui.Button('Copy Mesh Path##'..c.index) then npcCopy(c.meshPath) end
+                ImGui.SameLine(); if ImGui.Button('Copy Mesh Appearance##'..c.index) then npcCopy(c.meshAppearance) end
+                if ImGui.Button('Copy Chunk Mask##'..c.index) then npcCopy(NPCTools.chunkDecimal(c.chunkMask)) end
+                ImGui.SameLine(); if ImGui.Button('Copy Component Data##'..c.index) then npcCopy(NPCTools.json(NPCTools.document(snapshot,{c}).components[1])) end
+            end)
+            ImGui.TreePop()
+            if not ok then logTabRenderError('NPC Inspector','component',err) end
+        end
+    end
+    end)
+    ImGui.EndChild()
+    if not listOK then logTabRenderError('NPC Inspector', 'component-list', listErr) end
+    npcInspector.expandState = nil
+    ImGui.Separator()
+    ImGui.Text('DATA EXPORT')
+    local dir, dirChanged = ImGui.InputTextWithHint('##NPCExportDir','Existing writable directory',npcInspector.exportDir,512)
+    if dirChanged then npcInspector.exportDir = dir end
+    if ImGui.Button('Copy All') and snapshot then npcCopy(NPCTools.json(NPCTools.document(snapshot,snapshot.components))) end
+    ImGui.SameLine(); if ImGui.Button('Copy Filtered Components') then npcCopy(NPCTools.json(NPCTools.document(snapshot or {},rows).components)) end
+    if ImGui.Button('Export JSON') then npcExport('JSON',snapshot and snapshot.components or {}) end
+    ImGui.SameLine(); if ImGui.Button('Export Filtered JSON') then npcExport('Filtered JSON',rows) end
+    ImGui.SameLine(); if ImGui.Button('Export CSV') then npcExport('CSV',rows) end
+    ImGui.SameLine(); if ImGui.Button('Export TXT') then npcExport('TXT',rows) end
+    if ImGui.Button('Export Mesh List') then npcExport('Mesh List',rows) end
+    ImGui.SameLine(); if ImGui.Button('Export for WolvenKit') then npcExport('WolvenKit',snapshot and snapshot.components or {}) end
+    if npcInspector.exportMessage ~= '' then ImGui.TextWrapped(npcInspector.exportMessage) end
+end
+
 function view.drawInspectorContent(isModal)
     ImGui.Text(view.targetingModeOptions[TargetingMode.values[userState.targetingMode]])
+
+    if userState.targetingMode == TargetingMode.NPCEntityTargeting and inspector.active then
+        local selected = inspector.results[inspector.active]
+        local displayKey = tostring(selected.hash)
+        if displayKey ~= npcDiagnostics.lastDisplayedKey then
+            npcDiagnostics.lastDisplayedKey = displayKey
+            npcLog('final-display', 'visible=true entity=' .. tostring(selected.entityType) .. ' hash=' .. displayKey)
+        end
+    elseif userState.targetingMode == TargetingMode.NPCEntityTargeting then
+        if npcDiagnostics.lastDisplayedKey ~= 'none' then
+            npcDiagnostics.lastDisplayedKey = 'none'
+            npcLog('final-display', 'visible=false; inspector has no resolved active result')
+        end
+    end
 
     if inspectionSystem:GetStreamingOverrideState() then
         ImGui.SameLine()
@@ -3096,6 +3575,11 @@ function view.drawSettingsContent()
     state, changed = ImGui.Combo('##TargetingMode', TargetingMode.values[userState.targetingMode] - 1, view.targetingModeOptions, #view.targetingModeOptions)
     if changed then
         userState.targetingMode = TargetingMode.values[state + 1]
+        if userState.targetingMode == TargetingMode.NPCEntityTargeting then
+            npcLog('mode-activation', 'NPC / Entity Targeting enabled from Settings')
+        else
+            npcLog('mode-activation', 'targeting mode=' .. tostring(userState.targetingMode))
+        end
     end
     ImGui.EndGroup()
     if ImGui.IsItemHovered() then
@@ -3113,6 +3597,11 @@ function view.drawSettingsContent()
         ImGui.TextWrapped(
             'Uses alternative ray casting method based on static bounding boxes of world nodes, ' ..
             'ignores transparency and generally less accurate but can target non-collision meshes and decals.')
+        ImGui.Spacing()
+        ImGui.Separator()
+        ImGui.Text(view.targetingModeOptions[3])
+        ImGui.TextWrapped(
+            'Uses the game targeting system to inspect the entity under the crosshair, including its record, appearance, and components.')
         ImGui.EndTooltip()
     end
 
@@ -3882,38 +4371,62 @@ function view.drawMainWindow()
 
         app.drawSharedMenu(moduleID)
 
-        ImGui.BeginTabBar('##RHT:WorldTools:TabBar')
+        local tabBarOK, tabBarOpen = pcall(function()
+            return ImGui.BeginTabBar('##RHT:WorldTools:TabBar')
+        end)
+        if not tabBarOK then
+            logTabRenderError('World Inspector', 'BeginTabBar', tabBarOpen)
+        elseif tabBarOpen then
+            local selectedTab
+            local featureTabs = {
+                { id = MainTab.Inspect, draw = view.drawInspectorContent },
+                { id = MainTab.Scan, draw = view.drawScannerContent },
+                { id = MainTab.Watch, draw = view.drawWatcherContent },
+                { id = MainTab.Lookup, draw = view.drawLookupContent },
+                { id = MainTab.Streaming, draw = view.drawStreamingContent },
+                { id = MainTab.Settings, draw = view.drawSettingsContent },
+                { id = MainTab.Hotkeys, draw = view.drawHotkeysContent },
+                { id = MainTab.NPCInspector, label = 'NPC Inspector', draw = view.drawNPCInspectorContent },
+            }
 
-        local selectedTab
-        local featureTabs = {
-            { id = MainTab.Inspect, draw = view.drawInspectorContent },
-            { id = MainTab.Scan, draw = view.drawScannerContent },
-            { id = MainTab.Watch, draw = view.drawWatcherContent },
-            { id = MainTab.Lookup, draw = view.drawLookupContent },
-            { id = MainTab.Streaming, draw = view.drawStreamingContent },
-            { id = MainTab.Settings, draw = view.drawSettingsContent },
-            { id = MainTab.Hotkeys, draw = view.drawHotkeysContent },
-        }
+            for _, featureTab in ipairs(featureTabs) do
+                local tabLabel = ' ' .. (featureTab.label or featureTab.id) .. ' '
+                local tabFlags = ImGuiTabItemFlags.None
+                if viewState.isFirstOpen and userState.selectedTab == featureTab.id then
+                    tabFlags = ImGuiTabItemFlags.SetSelected
+                end
 
-        for _, featureTab in ipairs(featureTabs) do
-            local tabLabel = ' ' .. featureTab.id .. ' '
-            local tabFlags = ImGuiTabItemFlags.None
-            if viewState.isFirstOpen and userState.selectedTab == featureTab.id then
-                tabFlags = ImGuiTabItemFlags.SetSelected
+                local beginOK, tabOpen = pcall(function()
+                    return ImGui.BeginTabItem(tabLabel, tabFlags)
+                end)
+                if not beginOK then
+                    logTabRenderError(featureTab.id, 'BeginTabItem', tabOpen)
+                elseif tabOpen then
+                    selectedTab = featureTab.id
+                    ImGui.Spacing()
+                    local drawOK, drawError = pcall(featureTab.draw)
+                    if not drawOK then
+                        logTabRenderError(featureTab.id, 'draw', drawError)
+                        ImGui.TextWrapped('This tab encountered a render error. See the CET log for details.')
+                    else
+                        viewState.tabRenderErrors[tostring(featureTab.id) .. ':draw'] = nil
+                    end
+                    local endOK, endError = pcall(function() ImGui.EndTabItem() end)
+                    if not endOK then
+                        logTabRenderError(featureTab.id, 'EndTabItem', endError)
+                    end
+                end
             end
 
-            if ImGui.BeginTabItem(tabLabel, tabFlags) then
-                selectedTab = featureTab.id
-                ImGui.Spacing()
-                featureTab.draw()
-                ImGui.EndTabItem()
+            local endBarOK, endBarError = pcall(function() ImGui.EndTabBar() end)
+            if not endBarOK then
+                logTabRenderError('World Inspector', 'EndTabBar', endBarError)
             end
+            if selectedTab then
+                userState.selectedTab = selectedTab
+            end
+            viewState.isFirstOpen = false
         end
-
-        ImGui.EndTabBar()
-
-        userState.selectedTab = selectedTab
-        viewState.isFirstOpen = false
     end
 
     ImGui.End()
@@ -4002,6 +4515,7 @@ function module.onCycleTargetingModeHotkey()
             nextModeIndex = 1
         end
         userState.targetingMode = TargetingMode.values[nextModeIndex]
+        npcLog('mode-activation', 'targeting mode=' .. tostring(userState.targetingMode))
         userState.save()
     end
 end
@@ -4048,6 +4562,10 @@ function module.onInit()
     targeting.initialize()
     watcher.initialize()
     view.initializeData()
+    npcLog('module-init', 'Build05 NPC diagnostics active; targetingMode=' .. tostring(userState.targetingMode))
+    if userState.targetingMode == TargetingMode.NPCEntityTargeting then
+        npcLog('mode-activation', 'NPC / Entity Targeting was active in saved settings')
+    end
 
     Cron.Every(1 / 60, function()
         if userState.isModuleActive then

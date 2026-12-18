@@ -1,3 +1,5 @@
+#if !defined(RHT_BUILD04_LITE)
+
 #include "InkWidgetCollector.hpp"
 #include "Red/InkLayer.hpp"
 #include "Red/InkWindow.hpp"
@@ -15,7 +17,6 @@ void App::InkWidgetCollector::OnBootstrap()
     HookBefore<Raw::inkWindow::Destruct>(&OnWindowDestruct);
     Hook<Raw::inkWindow::TogglePointerInput>(&OnWindowToggleInput);
     HookAfter<Raw::inkPointerHandler::Reset>(&OnPointerHandlerReset);
-    HookAfter<Raw::inkPointerHandler::Override>(&OnPointerHandlerOverride);
     HookBefore<Raw::inkWidget::Draw>(&OnWidgetDraw);
 }
 
@@ -151,16 +152,6 @@ void App::InkWidgetCollector::OnPointerHandlerReset(Red::inkPointerHandler* aHan
     if (const auto& overriddenHandler = GetOverriddenPointerHandler(aHandler))
     {
         overriddenHandler->Reset(aArea);
-    }
-}
-
-void App::InkWidgetCollector::OnPointerHandlerOverride(Red::inkPointerHandler* aHandler,
-                                                       const Red::SharedPtr<Red::inkPointerHandler>& aOverride,
-                                                       int32_t aIndex)
-{
-    if (const auto& overriddenHandler = GetOverriddenPointerHandler(aHandler))
-    {
-        overriddenHandler->Override(aOverride, aIndex);
     }
 }
 
@@ -534,3 +525,5 @@ const Red::SharedPtr<Red::inkPointerHandler>& App::InkWidgetCollector::GetOverri
     std::shared_lock _{s_pointerHandlerLock};
     return s_pointerHandlersByHandler[aHandler];
 }
+
+#endif // !RHT_BUILD04_LITE

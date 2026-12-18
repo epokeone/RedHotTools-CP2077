@@ -1,0 +1,4 @@
+Index,ComponentName,ComponentClass,Category,MeshPath,MeshAppearance,ChunkMaskDecimal,ChunkMaskHex
+"1","Tête, ""éclair""","entMeshComponent","Body Components","base\characters\tête.mesh","défaut","18446744073709551615","0xFFFFFFFFFFFFFFFF"
+"2","Coat","entMeshComponent","Clothing","base\characters\tête.mesh","blue","0","0x0"
+"3","Animator","animComponent","Animations","N/A","N/A","N/A","N/A"

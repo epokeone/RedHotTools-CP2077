@@ -83,13 +83,50 @@ RED4EXT_ASSERT_SIZE(TransformData, 0x28);
 
 struct PackedQuaternion
 {
+    static float UnpackHalf(uint16_t aValue) noexcept
+    {
+        const uint32_t sign = static_cast<uint32_t>(aValue & 0x8000) << 16;
+        uint32_t exponent = (aValue >> 10) & 0x1F;
+        uint32_t mantissa = aValue & 0x03FF;
+        uint32_t bits;
+
+        if (exponent == 0)
+        {
+            if (mantissa == 0)
+            {
+                bits = sign;
+            }
+            else
+            {
+                int32_t shift = 0;
+                while ((mantissa & 0x0400) == 0)
+                {
+                    mantissa <<= 1;
+                    ++shift;
+                }
+                mantissa &= 0x03FF;
+                bits = sign | (static_cast<uint32_t>(127 - 14 - shift) << 23) | (mantissa << 13);
+            }
+        }
+        else if (exponent == 0x1F)
+        {
+            bits = sign | 0x7F800000 | (mantissa << 13);
+        }
+        else
+        {
+            bits = sign | ((exponent + (127 - 15)) << 23) | (mantissa << 13);
+        }
+
+        return std::bit_cast<float>(bits);
+    }
+
     operator Quaternion() const noexcept
     {
         return {
-            Raw::UnpackFloat(data[0]),
-            Raw::UnpackFloat(data[1]),
-            Raw::UnpackFloat(data[2]),
-            Raw::UnpackFloat(data[3]),
+            UnpackHalf(data[0]),
+            UnpackHalf(data[1]),
+            UnpackHalf(data[2]),
+            UnpackHalf(data[3]),
         };
     }
 

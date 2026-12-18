@@ -1,3 +1,5 @@
+#if !defined(RHT_BUILD04_LITE)
+
 #include "InkInspector.hpp"
 #include "Core/Facades/Container.hpp"
 #include "Red/Shared/InkSystem.hpp"
@@ -58,3 +60,5 @@ Red::inkRectangle App::InkInspector::GetWidgetDrawRect(const Red::Handle<Red::in
 
     return drawRect;
 }
+
+#endif // !RHT_BUILD04_LITE
