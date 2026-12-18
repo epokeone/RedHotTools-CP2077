@@ -6,6 +6,14 @@
 
 RedHotTools-CP2077 est une **continuation communautaire non officielle** de [Red Hot Tools de Pavel Siberx](https://github.com/psiberx/cp2077-red-hot-tools). Le Build 07 vise Cyberpunk 2077 2.51 et ajoute l'inspection directe des PNJ à World Inspector. Le nom interne du module reste `RedHotTools`.
 
+## NPC Inspector — Aperçu en jeu
+
+![Inspecteur de PNJ - Build 07](docs/screenshots/NPC-Inspector-Build07.webp)
+
+Inspection d'un PNJ dans Cyberpunk 2077 2.51,
+avec identification, filtrage des composants
+et fonctionnalités d'exportation.
+
 ## Téléchargement
 
 - [RedHotTools-CP2077-2.51-Build07.zip](https://github.com/epokeone/RedHotTools-CP2077/releases/download/v1.3.0-build07/RedHotTools-CP2077-2.51-Build07.zip)
@@ -42,7 +50,7 @@ Les exports JSON complet ou filtré, CSV, TXT et Mesh List sont disponibles. Mes
 
 ## Captures d'écran
 
-Aucune capture autorisée du Build 07 n'était disponible pendant la préparation de la publication. Des captures vérifiées pourront être ajoutées dans `docs/screenshots/` pour World Inspector, NPC Inspector, les filtres, les informations Mesh et les exports.
+La [capture du NPC Inspector Build 07](docs/screenshots/NPC-Inspector-Build07.webp) montre l'identification du PNJ, les filtres et les commandes d'exportation. D'autres captures vérifiées pourront être ajoutées pour les autres vues.
 
 ## Limitations, compilation et bugs
 
