@@ -1,0 +1,952 @@
+diff --git a/bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/Exports/README.txt b/bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/Exports/README.txt
+new file mode 100644
+index 0000000..4a853d6
+--- /dev/null
++++ b/bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/Exports/README.txt
+@@ -0,0 +1 @@
++Exports from World Inspector are saved here.
+diff --git a/bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/libs/ComponentExports.lua b/bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/libs/ComponentExports.lua
+new file mode 100644
+index 0000000..1de9208
+--- /dev/null
++++ b/bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/libs/ComponentExports.lua
+@@ -0,0 +1,89 @@
++local M = {}
++
++local function value(v)
++    if v == nil or v == '' then return 'N/A' end
++    return tostring(v)
++end
++M.value = value
++function M.chunkDecimal(v)
++    local s = value(v):gsub('[uUlL]+$', '')
++    if s:match('^%d+$') then return s end
++    return value(v)
++end
++
++function M.chunkHex(v)
++    local dec = M.chunkDecimal(v)
++    if not dec:match('^%d+$') then return 'N/A' end
++    local digits = '0123456789ABCDEF'
++    local out = ''
++    repeat
++        local carry, nextDec = 0, ''
++        for i = 1, #dec do
++            local n = carry * 10 + tonumber(dec:sub(i, i))
++            local q = math.floor(n / 16)
++            carry = n % 16
++            if #nextDec > 0 or q > 0 then nextDec = nextDec .. q end
++        end
++        out = digits:sub(carry + 1, carry + 1) .. out
++        dec = nextDec == '' and '0' or nextDec
++    until dec == '0'
++    return '0x' .. out
++end
++function M.json(document)
++    return json.encode(document)
++end
++
++function M.document(npc, rows)
++    local components = {}
++    for _, c in ipairs(rows or {}) do
++        components[#components+1] = {
++            index = c.index, name = value(c.name), class = value(c.className),
++            meshPath = value(c.meshPath), meshAppearance = value(c.meshAppearance),
++            chunkMaskDecimal = M.chunkDecimal(c.chunkMask), chunkMaskHex = M.chunkHex(c.chunkMask),
++            category = c.category, state = value(c.state),
++            materials = value(c.materials), localTransform = value(c.localTransform),
++            associatedResources = value(c.associatedResources),
++        }
++    end
++    return {schemaVersion=1,gameVersion='2.51',modBuild='10',entity={
++        name=value(npc.name),class=value(npc.className),entityID=value(npc.entityID),
++        recordID=value(npc.recordID),appearance=value(npc.appearance),
++        entityTemplatePath=value(npc.entityTemplatePath),componentCount=npc.componentCount or 0,
++    },components=components}
++end
++
++local function csvCell(v)
++    local s = value(v)
++    return '"'..s:gsub('"','""')..'"'
++end
++function M.csv(rows)
++    local lines = {'Index,ComponentName,ComponentClass,Category,MeshPath,MeshAppearance,ChunkMaskDecimal,ChunkMaskHex'}
++    for _, c in ipairs(rows or {}) do
++        lines[#lines+1] = table.concat({csvCell(c.index),csvCell(c.name),csvCell(c.className),csvCell(c.category),csvCell(c.meshPath),csvCell(c.meshAppearance),csvCell(M.chunkDecimal(c.chunkMask)),csvCell(M.chunkHex(c.chunkMask))}, ',')
++    end
++    return table.concat(lines, '\n')..'\n'
++end
++function M.meshList(rows)
++    local seen, paths = {}, {}
++    for _, c in ipairs(rows or {}) do
++        local p = c.meshPath
++        if p and p ~= '' and p ~= 'N/A' and not seen[p:lower()] then seen[p:lower()] = true; paths[#paths+1] = p end
++    end
++    table.sort(paths)
++    return table.concat(paths, '\n')..(#paths > 0 and '\n' or '')
++end
++function M.txt(npc, rows)
++    local lines = {'Name: '..value(npc.name),'RecordID: '..value(npc.recordID),'Appearance: '..value(npc.appearance),'Components: '..tostring(#rows)}
++    for _, c in ipairs(rows) do lines[#lines+1] = table.concat({value(c.index),value(c.name),value(c.className),value(c.meshPath),value(c.meshAppearance),M.chunkDecimal(c.chunkMask)},' | ') end
++    return table.concat(lines,'\n')..'\n'
++end
++function M.wolvenkit(npc, rows)
++    local resources, seen, instances = {}, {}, {}
++    for _, c in ipairs(rows) do
++        local p = c.meshPath
++        if p and p ~= 'N/A' and p ~= '' and not seen[p:lower()] then seen[p:lower()] = true; resources[#resources+1] = p end
++        instances[#instances+1] = {index=c.index,name=value(c.name),category=c.category,meshPath=value(p),meshAppearance=value(c.meshAppearance),chunkMaskDecimal=M.chunkDecimal(c.chunkMask),materials=value(c.materials)}
++    end
++    return {schemaVersion=1,purpose='WolvenKit resource discovery manifest; not a native import format',entityTemplatePath=value(npc.entityTemplatePath),appearance=value(npc.appearance),resources=resources,components=instances}
++end
++return M
+diff --git a/bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/modules/world/main.lua b/bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/modules/world/main.lua
+index 412025b..9b9a71f 100644
+--- a/bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/modules/world/main.lua
++++ b/bin/x64/plugins/cyber_engine_tweaks/mods/RedHotTools/modules/world/main.lua
+@@ -1,4 +1,5 @@
+ local app, moduleID, modulePath = ...
++local ComponentExports = require('libs/ComponentExports')
+ 
+ -- Deps --
+ 
+@@ -175,6 +176,48 @@ function targeting.getCameraData(distance)
+     }
+ end
+ 
++local inspectTraceLast = {}
++local referenceTrace = { budget = 0, lastSample = 0 }
++
++function referenceTrace.describe(target)
++    if not target then return 'none' end
++    return ('hash=%s type=%s id=%s entitySlot=%s'):format(tostring(target.hash),
++        tostring(target.entityType or target.nodeType), tostring(target.entityID), tostring(target.entity ~= nil))
++end
++
++function referenceTrace.begin()
++    local now = os.time()
++    if now ~= referenceTrace.lastSample then
++        referenceTrace.lastSample = now
++        referenceTrace.budget = 96
++    end
++end
++
++function referenceTrace.note(message)
++    if referenceTrace.budget <= 0 then return end
++    referenceTrace.budget = referenceTrace.budget - 1
++    print('[RedHotTools][Stability][References] ' .. message)
++end
++
++function referenceTrace.edge(message)
++    if referenceTrace.budget > 0 then referenceTrace.note(message) end
++end
++
++function referenceTrace.call(label, run)
++    local traced = referenceTrace.budget >= 2
++    if traced then referenceTrace.note('enter ' .. label) end
++    local result = run()
++    if traced then referenceTrace.note('leave ' .. label) end
++    return result
++end
++
++local function inspectTrace(stage, message)
++    if inspectTraceLast[stage] ~= message then
++        inspectTraceLast[stage] = message
++        print('[RedHotTools][Test08][' .. stage .. '] ' .. message)
++    end
++end
++
+ function targeting.getLookAtTargets(maxDistance)
+ 	if not targeting.ready or not inspectionSystem:IsReady() then
+         return
+@@ -194,7 +237,9 @@ function targeting.getLookAtTargets(maxDistance)
+         local results = {}
+         local targetMap = {}
+ 
+-        local component = targetingSystem:GetLookAtComponent(camera.instigator, true, false)
++        local component = referenceTrace.call('GetLookAtComponent', function()
++            return targetingSystem:GetLookAtComponent(camera.instigator, true, false)
++        end)
+         if IsDefined(component) then
+             local entity = component:GetEntity()
+             local result = {
+@@ -206,7 +251,7 @@ function targeting.getLookAtTargets(maxDistance)
+                 collision = targeting.collisionGroups[1], -- Dynamic
+             }
+ 
+-            if entity:IsA('gameObject') and entity:IsNPC() then
++            if entity:IsA('NPCPuppet') then
+                 local success, trace = spatialQuerySystem:SyncRaycastByCollisionGroup(camera.position, camera.destination, 'NPCTraceObstacle', false, false)
+                 if success then
+                     local target = inspectionSystem:GetPhysicsTraceObject(trace)
+@@ -226,7 +271,9 @@ function targeting.getLookAtTargets(maxDistance)
+ 
+         for _, collision in ipairs(targeting.collisionGroups) do
+             local filter = physicsQueryFilter.AddGroup(collision.name)
+-            local traces = inspectionSystem:SyncRaycastMultiple(camera.position, camera.forward, camera.distance, filter)
++            local traces = referenceTrace.call('SyncRaycastMultiple', function()
++                return inspectionSystem:SyncRaycastMultiple(camera.position, camera.forward, camera.distance, filter)
++            end)
+ 
+             for _, trace in ipairs(traces) do
+                 local target = inspectionSystem:GetPhysicsTraceObject(trace)
+@@ -313,19 +360,68 @@ function targeting.getLookAtTargets(maxDistance)
+         --    end
+         --end
+ 
+-        if #results == 0 then
+-            return
+-        end
+-
+         table.sort(results, function(a, b)
+             return (a.distance + a.collision.tolerance) < (b.distance + b.collision.tolerance)
+         end)
+ 
+-        return results
++        -- The primary physics result already identifies an NPC, so skip the direct lookup.
++        local first = results[1]
++        if first and IsDefined(first.entity) and first.entity:IsA('NPCPuppet') then
++            targeting.lastNpcFallback = nil
++            return results
++        end
++
++        -- CET can return a puppet even when physics reports only the scenery behind it.
++        local ok, npcTarget = pcall(function()
++            local entity = referenceTrace.call('GetLookAtObject', function()
++                return targetingSystem:GetLookAtObject(GetPlayer())
++            end)
++            if not IsDefined(entity) then
++                inspectTrace('acquisition', 'GetLookAtObject returned no entity')
++                return
++            end
++            local className = entity:GetClassName().value
++            inspectTrace('acquisition', 'GetLookAtObject class=' .. tostring(className))
++            if className ~= 'NPCPuppet' then
++                return
++            end
++
++            local hash = RedHotTools.GetObjectHash(entity)
++            if targetMap[tostring(hash)] then
++                inspectTrace('candidate', 'NPC already present in physics results: ' .. tostring(hash))
++                return
++            end
++
++            return {
++                resolved = true,
++                hash = hash,
++                entity = Ref.Weak(entity),
++                distance = Vector4.Distance(camera.world, ToVector4(entity:GetWorldPosition())),
++                collision = targeting.collisionGroups[1],
++            }
++        end)
++
++        if not ok then
++            inspectTrace('acquisition-error', tostring(npcTarget))
++        end
++        if ok and npcTarget then
++            local key = tostring(npcTarget.hash)
++            if targeting.lastNpcFallback ~= key then
++                print('[RedHotTools][Inspect] Added CET NPCPuppet candidate: ' .. key)
++            end
++            targeting.lastNpcFallback = key
++            table.insert(results, 1, npcTarget)
++        else
++            targeting.lastNpcFallback = nil
++        end
++
++        return #results > 0 and results or nil
+ 	end
+ 
+     if userState.targetingMode == TargetingMode.StaticBounds then
+-        local results = inspectionSystem:GetStreamedNodesInCrosshair()
++        local results = referenceTrace.call('GetStreamedNodesInCrosshair', function()
++            return inspectionSystem:GetStreamedNodesInCrosshair()
++        end)
+ 
+         if #results == 0 then
+             return
+@@ -461,7 +557,9 @@ function highlighting.update()
+     end
+ 
+     local showBoundingBox = false
+-    if highlighting.target.boundingBox and highlighting.target.boundingBox:GetRange() > 0 then
++    if highlighting.target.boundingBox and referenceTrace.call('highlight.boundingBox:GetRange', function()
++        return highlighting.target.boundingBox:GetRange()
++    end) > 0 then
+         if userState.boundingBoxMode == BoundingBoxMode.Always then
+             showBoundingBox = true
+         elseif userState.boundingBoxMode == BoundingBoxMode.ForStaticTargets then
+@@ -501,6 +599,70 @@ local resolving = {
+     nodeGroupMapping = require(modulePath .. '/data/target-group-mapping'),
+ }
+ 
++local ComponentGroup = Enumeration(
++    'All Components', 'Meshes Only', 'Clothing Only', 'Body Components',
++    'Accessories', 'Animations', 'Effects', 'Non-zero Chunk Mask', 'Zero Chunk Mask')
++local componentGroupOptions = {}
++for index, group in ipairs(ComponentGroup.values) do
++    componentGroupOptions[index] = group
++end
++
++local function classifyComponent(component)
++    local name = tostring(component.componentName or ''):lower()
++    local class = tostring(component.componentType or ''):lower()
++    local path = tostring(component.meshPath or ''):lower():gsub('\\', '/')
++    local basename = path:match('([^/]+)$') or ''
++    local tokens = {}
++    for token in (name .. ' ' .. basename):gmatch('[%w]+') do tokens[token] = true end
++
++    if class:find('particle', 1, true) or class:find('effect', 1, true) or tokens.vfx or tokens.effect then
++        return 'Effects'
++    end
++    if class:find('anim', 1, true) or tokens.rig or tokens.anim then return 'Animations' end
++    if tokens.earring or tokens.earrings or tokens.wrist or tokens.specs or tokens.visor
++        or tokens.glasses or tokens.hat or tokens.jewelry or tokens.jewellery or tokens.accessory
++    then
++        return 'Accessories'
++    end
++    if path:find('/base_bodies/', 1, true) or path:find('/characters/head/', 1, true)
++        or name:match('^h0_%d') or basename:match('^h0_%d')
++        or tokens.nails or (tokens.calf and name:match('^l0_%d'))
++        or (name:match('^t0_000_') and (tokens.base or name:find('_base_', 1, true)))
++    then
++        return 'Body Components'
++    end
++    if tokens.cyberware or path:find('/cyberware/', 1, true) then
++        if tokens.arm or tokens.arms or tokens.hand or tokens.leg or tokens.legs then return 'Body Components' end
++        return 'Other'
++    end
++    if path:find('/garment/', 1, true) or tokens.clothing or tokens.garment or tokens.outfit
++        or tokens.apparel or tokens.pants or tokens.tshirt or tokens.shoe or tokens.jacket
++    then
++        return 'Clothing'
++    end
++    if tokens.body or tokens.head or tokens.face or tokens.skin or tokens.hair then
++        return 'Body Components'
++    end
++    return 'Other'
++end
++
++local function resolveComponentGroups(component)
++    local group = ComponentGroup
++    local category = classifyComponent(component)
++    local categoryGroup = category == 'Clothing' and group['Clothing Only'] or group[category]
++    local groups = { [group['All Components']] = true }
++    if categoryGroup then groups[categoryGroup] = true end
++    if isNotEmpty(component.meshPath) and component.meshPath ~= 'N/A' then
++        groups[group['Meshes Only']] = true
++    end
++    local mask = ComponentExports.chunkDecimal(component.chunkMask)
++    if mask:match('^%d+$') then
++        local maskGroup = mask:find('[1-9]') and group['Non-zero Chunk Mask'] or group['Zero Chunk Mask']
++        groups[maskGroup] = true
++    end
++    return groups, category
++end
++
+ function resolving.resolveComponents(entity)
+     local components = {}
+ 
+@@ -551,6 +713,7 @@ function resolving.resolveComponents(entity)
+         data.hash = RedHotTools.GetObjectHash(component)
+         data.component = Ref.Weak(component)
+ 
++        data.groups, data.category = resolveComponentGroups(data)
+         table.insert(components, data)
+     end
+ 
+@@ -580,6 +743,42 @@ function resolving.resolveVisualTags(entity, owner)
+     return visualTags
+ end
+ 
++local function readOptionalRecordFlat(recordID, suffix, validate)
++    local stage = 'GetFlat' .. suffix
++    local ok, key, keyKind = pcall(function()
++        if recordID == nil or not TDBID.IsValid(recordID) then return end
++
++        local name = recordID.value
++        if type(name) == 'string' and name ~= '' and not name:match('^%s*[<{]') then
++            return name .. suffix, 'name'
++        end
++
++        local base = ToTweakDBID({ hash = recordID.hash, length = recordID.length })
++        return TweakDBID.new(base, suffix), 'CET TweakDBID'
++    end)
++    if not ok or key == nil then
++        inspectTrace(stage, ok and 'missing or invalid record ID' or ('key construction failed: ' .. tostring(key)))
++        return
++    end
++
++    local readOK, value = pcall(function() return TweakDB:GetFlat(key) end)
++    if not readOK then
++        inspectTrace(stage, keyKind .. ' rejected: ' .. tostring(value))
++        return
++    end
++    if value == nil then
++        inspectTrace(stage, keyKind .. ': flat unavailable')
++        return
++    end
++    local validOK, valid = pcall(validate, value)
++    if not validOK or not valid then
++        inspectTrace(stage, keyKind .. ': unexpected flat value (' .. type(value) .. ')')
++        return
++    end
++    inspectTrace(stage, keyKind .. ': resolved')
++    return value
++end
++
+ function resolving.resolveAttachments(entity)
+     if not entity:IsA('gameObject') then
+         return {}
+@@ -607,7 +806,13 @@ function resolving.resolveAttachments(entity)
+             end
+         end
+     elseif not isGarment then
+-        slotIDs = TweakDB:GetFlat(TweakDBID.new(recordID, '.attachmentSlots'))
++        slotIDs = readOptionalRecordFlat(recordID, '.attachmentSlots', function(value)
++            if type(value) ~= 'table' then return false end
++            for _, slotID in ipairs(value) do
++                if not TDBID.IsValid(slotID) then return false end
++            end
++            return true
++        end)
+     end
+ 
+     if not slotIDs or #slotIDs == 0 then
+@@ -662,6 +867,16 @@ function resolving.fillTargetEntityData(target, data)
+         local entity = target.entity
+         data.entityID = entity:GetEntityID().hash
+         data.entityType = entity:GetClassName().value
++        local isNPC = data.entityType == 'NPCPuppet'
++        if isNPC then
++            local ok, name = pcall(function()
++                local name = entity:GetDisplayName()
++                return type(name) == 'string' and name or name.value
++            end)
++            if ok and type(name) == 'string' and name ~= '' then
++                data.entityName = name
++            end
++        end
+ 
+         local templatePath = RedHotTools.GetEntityTemplatePath(entity)
+         data.templatePath = RedHotTools.GetResourcePath(templatePath.hash)
+@@ -671,10 +886,13 @@ function resolving.fillTargetEntityData(target, data)
+ 
+         if entity:IsA('gameObject') then
+             local recordID = entity:GetTDBID()
++            if isNPC then
++                inspectTrace('recordID', 'Lua type=' .. type(recordID) .. ' value=' .. tostring(recordID))
++            end
+             if TDBID.IsValid(recordID) then
+                 data.recordID = recordID.value
+-                local vendorID = TweakDB:GetFlat(TweakDBID.new(recordID, '.vendorID'))
+-                if TDBID.IsValid(vendorID) then
++                local vendorID = readOptionalRecordFlat(recordID, '.vendorID', TDBID.IsValid)
++                if vendorID ~= nil then
+                     data.vendorID = vendorID.value
+                 end
+             end
+@@ -703,6 +921,9 @@ function resolving.fillTargetEntityData(target, data)
+         end
+ 
+         data.components = resolving.resolveComponents(entity)
++        if isNPC then
++            inspectTrace('components', tostring(data.entityID) .. ' count=' .. #data.components)
++        end
+         data.attachments = resolving.resolveAttachments(entity)
+         data.visualTags = resolving.resolveVisualTags(entity)
+ 
+@@ -904,12 +1125,21 @@ end
+ 
+ function resolving.fillRuntimeGeometryData(data)
+     if IsDefined(data.entity) then
+-        local geometry = (data.entity:IsA('gameObject') and (data.entity:IsNPC() or data.entity:IsContainer())) and inspectionSystem:GetPhysicsObjectGeometry(data.entity) or inspectionSystem:GetVisualObjectGeometry(data.entity)
++        local entity = data.entity
++        local usePhysics = entity:IsA('NPCPuppet')
++            or (not entity:IsA('PlayerPuppet') and entity:IsA('gameObject') and entity:IsContainer())
++        local geometry = usePhysics and referenceTrace.call('GetPhysicsObjectGeometry', function()
++            return inspectionSystem:GetPhysicsObjectGeometry(entity)
++        end) or referenceTrace.call('GetVisualObjectGeometry', function()
++            return inspectionSystem:GetVisualObjectGeometry(entity)
++        end)
+         data.position = geometry.position
+         data.orientation = geometry.orientation
+         data.boundingBox = geometry.boundingBox
+     elseif data.physicsProxyID then
+-        local geometry = inspectionSystem:GetPhysicsProxyGeometry(data.physicsProxyID, data.physicsActorIndex, data.physicsShapeIndex or -1)
++        local geometry = referenceTrace.call('GetPhysicsProxyGeometry', function()
++            return inspectionSystem:GetPhysicsProxyGeometry(data.physicsProxyID, data.physicsActorIndex, data.physicsShapeIndex or -1)
++        end)
+         data.position = geometry.position
+         data.orientation = geometry.orientation
+         data.boundingBox = geometry.boundingBox
+@@ -931,7 +1161,9 @@ function resolving.fillTargetGeomertyData(target, data)
+         data.nodePosition = data.position
+         data.nodeOrientation = data.orientation
+ 
+-        local geometry = inspectionSystem:GetStreamedNodeGeometry(data.nodeInstance)
++        local geometry = referenceTrace.call('GetStreamedNodeGeometry', function()
++            return inspectionSystem:GetStreamedNodeGeometry(data.nodeInstance)
++        end)
+         if not Vector4.IsXYZZero(geometry.position) then
+             data.nodePosition = geometry.position
+             data.nodeOrientation = geometry.orientation
+@@ -965,7 +1197,9 @@ function resolving.fillTargetGeomertyData(target, data)
+ 
+     resolving.fillRuntimeGeometryData(data)
+ 
+-    if data.boundingBox and data.boundingBox:GetRange() <= 0 then
++    if data.boundingBox and referenceTrace.call('resolved.boundingBox:GetRange', function()
++        return data.boundingBox:GetRange()
++    end) <= 0 then
+         data.boundingBox = nil
+     end
+ 
+@@ -1060,9 +1294,20 @@ end
+ function resolving.updateTargetData(target, data)
+     data.distance = target.distance
+ 
+-    if IsDefined(target.entity) then
+-        data.entityPosition = data.entity:GetWorldPosition()
+-        data.entityOrientation = data.entity:GetWorldOrientation()
++    local currentDefined = IsDefined(target.entity)
++    if referenceTrace.budget > 0 then
++        local cachedDefined = IsDefined(data.entity)
++        referenceTrace.note(('reuse new={%s} cached={%s} currentDefined=%s cachedDefined=%s sameLuaValue=%s transformSource=cached'):format(
++            referenceTrace.describe(target), referenceTrace.describe(data), tostring(currentDefined),
++            tostring(cachedDefined), tostring(rawequal(target.entity, data.entity))))
++    end
++    if currentDefined then
++        data.entityPosition = referenceTrace.call('cached.entity:GetWorldPosition', function()
++            return data.entity:GetWorldPosition()
++        end)
++        data.entityOrientation = referenceTrace.call('cached.entity:GetWorldOrientation', function()
++            return data.entity:GetWorldOrientation()
++        end)
+     elseif target.proxyID then
+         data.physicsProxyID = target.proxyID
+         data.physicsActorIndex = target.actorIndex or 0
+@@ -1317,6 +1562,15 @@ function inspector.updateTargetsFromLookAt(targets)
+         table.remove(targets)
+     end
+ 
++    local candidates = {}
++    for _, target in ipairs(targets) do
++        if IsDefined(target.entity) then
++            local ok, class = pcall(function() return target.entity:GetClassName().value end)
++            candidates[#candidates + 1] = tostring(target.hash) .. ':' .. tostring(ok and class or '?')
++        end
++    end
++    inspectTrace('filter', 'remaining=' .. #targets .. ' entities=' .. table.concat(candidates, ','))
++
+     if not targets or #targets == 0 then
+         inspector.targets = {}
+         inspector.results = {}
+@@ -1337,8 +1591,22 @@ function inspector.updateTargetsFromLookAt(targets)
+ 
+     local results = {}
+     for _, target in ipairs(targets) do
+-        local result = resolving.resolveTargetData(target)
++        if referenceTrace.budget > 0 then
++            referenceTrace.note('enter resolve {' .. referenceTrace.describe(target) .. '}')
++        end
++        local ok, result = pcall(resolving.resolveTargetData, target)
++        if referenceTrace.budget > 0 then
++            referenceTrace.note('leave resolve ok=' .. tostring(ok) ..
++                (ok and (' {' .. referenceTrace.describe(result) .. '}') or ''))
++        end
++        if not ok then
++            inspectTrace('resolve-error', tostring(target.hash) .. ' ' .. tostring(result))
++            error(result, 0)
++        end
+         if result then
++            if result.entityType == 'NPCPuppet' then
++                inspectTrace('resolve', tostring(target.hash) .. ' components=' .. tostring(result.numComponents))
++            end
+             table.insert(results, result)
+         end
+     end
+@@ -1433,7 +1701,16 @@ function inspector.filterTarget(filter)
+ end
+ 
+ function inspector.update(filter)
++    referenceTrace.begin()
++    local previous = referenceTrace.describe(inspector.active and inspector.results[inspector.active])
++    referenceTrace.edge('enter target update previous={' .. previous .. '}')
+     inspector.updateTargetsFromLookAt(targeting.getLookAtTargets())
++    local current = referenceTrace.describe(inspector.active and inspector.results[inspector.active])
++    referenceTrace.edge('leave target update current={' .. current .. '}')
++    if current ~= previous and referenceTrace.lastTransition ~= current then
++        referenceTrace.lastTransition = current
++        referenceTrace.edge('transition previous={' .. previous .. '} current={' .. current .. '}')
++    end
+     inspector.filterTarget(filter)
+ 
+     if userState.highlightInspectorResult and inspector.active and not targeting.paused then
+@@ -1669,6 +1946,35 @@ function watcher.getEntityKey(entity)
+     return tostring(entity:GetEntityID().hash)
+ end
+ 
++function watcher.trace(message)
++    print('[RedHotTools][Watch] ' .. message)
++end
++
++function watcher.removeKey(key, reason)
++    if not watcher.targets[key] then return end
++    watcher.targets[key] = nil
++    watcher.results[key] = nil
++    watcher.numTargets = watcher.numTargets - 1
++    watcher.trace('removed ' .. key .. ' reason=' .. reason)
++end
++
++function watcher.resolveTracked(target, key)
++    local ok, result = pcall(resolving.resolveTargetData, target)
++    if not ok or not result or not IsDefined(result.entity) then
++        local reason = ok and 'entity unavailable after resolution' or tostring(result)
++        if target.watchError ~= reason then
++            target.watchError = reason
++            watcher.trace('resolution rejected ' .. key .. ': ' .. reason)
++        end
++        return
++    end
++    if target.watchError then
++        watcher.trace('resolution recovered ' .. key)
++        target.watchError = nil
++    end
++    return result
++end
++
+ function watcher.watchEntity(entity)
+     if not IsDefined(entity) then
+         return
+@@ -1677,9 +1983,14 @@ function watcher.watchEntity(entity)
+     local key = watcher.getEntityKey(entity)
+     local target = { entity = Ref.Weak(entity) }
+ 
++    local result = watcher.resolveTracked(target, key)
++    if not result then return end
++    if not watcher.targets[key] then
++        watcher.numTargets = watcher.numTargets + 1
++    end
+     watcher.targets[key] = target
+-    watcher.results[key] = resolving.resolveTargetData(target)
+-    watcher.numTargets = watcher.numTargets + 1
++    watcher.results[key] = result
++    watcher.trace('registered ' .. tostring(result.entityType) .. ' entity=' .. key)
+ end
+ 
+ function watcher.forgetEntity(entity)
+@@ -1690,9 +2001,7 @@ function watcher.forgetEntity(entity)
+     local key = watcher.getEntityKey(entity)
+ 
+     if watcher.targets[key] then
+-        watcher.targets[key] = nil
+-        watcher.results[key] = nil
+-        watcher.numTargets = watcher.numTargets - 1
++        watcher.removeKey(key, 'unwatch or detach')
+ 
+         collectgarbage()
+     end
+@@ -1707,6 +2016,11 @@ function watcher.isWatchedTarget(target)
+ end
+ 
+ function watcher.watchTarget(target)
++    watcher.trace('manual request entity=' .. tostring(target and target.entityID))
++    if not watcher.canWatchTarget(target) then
++        watcher.trace('manual request rejected: target handle unavailable')
++        return
++    end
+     watcher.watchEntity(target.entity)
+ end
+ 
+@@ -1758,11 +2072,18 @@ end
+ function watcher.update(filter)
+     local query = filtering.buildQuery(filter)
+ 
++    local expired = {}
+     for key, target in pairs(watcher.targets) do
+-        local result = resolving.resolveTargetData(target)
+-        filtering.filterTargetExtras(result, query)
+-
+-        watcher.results[key] = result
++        if not IsDefined(target.entity) then
++            expired[#expired + 1] = key
++        else
++            local result = watcher.resolveTracked(target, key)
++            if result then watcher.results[key] = result end
++            if watcher.results[key] then filtering.filterTargetExtras(watcher.results[key], query) end
++        end
++    end
++    for _, key in ipairs(expired) do
++        watcher.removeKey(key, 'handle expired')
+     end
+ 
+     watcher.filter.term = filter
+@@ -1771,6 +2092,7 @@ end
+ -- GUI --
+ 
+ local viewState = {
++    componentGroup = ComponentGroup['All Components'],
+     isFirstOpen = true,
+     isConsoleOpen = false,
+     isWindowOpen = true,
+@@ -1892,6 +2214,8 @@ end
+ 
+ -- GUI :: Actions --
+ 
++local makeComponentExportAction
++
+ function view.getTargetActions(target, isInputMode)
+     local actions = {}
+ 
+@@ -1923,6 +2247,12 @@ function view.getTargetActions(target, isInputMode)
+         end
+     end
+ 
++    if isInputMode and target and isNotEmpty(target.entityID) and
++        (userState.selectedTab == MainTab.Inspect or userState.selectedTab == MainTab.Watch or userState.selectedTab == MainTab.Lookup)
++    then
++        table.insert(actions, makeComponentExportAction(target))
++    end
++
+     for _, plugin in ipairs(app.getRegisteredExtensions()) do
+         local result = plugin.getTargetActions(target)
+         if type(result) == 'table' then
+@@ -2368,6 +2698,7 @@ view.resultSchema = {
+     },
+     {
+         { name = 'entityType', label = 'Entity Type:' },
++        { name = 'entityName', label = 'Name:' },
+         { name = 'entityID', label = 'Entity ID:', format = '%u' },
+         { name = 'recordID', label = 'Record ID:' },
+         { name = 'vendorID', label = 'Vendor ID:' },
+@@ -2503,11 +2834,120 @@ function view.drawComponentToggle(componentData, toggleX)
+     ImGui.PopStyleColor()
+ end
+ 
+-function view.drawComponents(components)
++local function componentVisible(component, group)
++    return component.filtered ~= false and component.groups[group] == true
++end
++
++local function activeComponentGroup(target)
++    if target.entityType == 'NPCPuppet' or target.entityType == 'PlayerPuppet' then
++        return viewState.componentGroup
++    end
++    return ComponentGroup['All Components']
++end
++
++local function exportSnapshot(target, filtered)
++    local snapshot = {
++        name = target.entityName,
++        className = target.entityType,
++        entityID = tostring(target.entityID),
++        recordID = target.recordID,
++        appearance = target.appearanceName,
++        entityTemplatePath = target.templatePath,
++        componentCount = #(target.components or {}),
++    }
++    local rows = {}
++    local group = activeComponentGroup(target)
++    for index, component in ipairs(target.components or {}) do
++        if not filtered or componentVisible(component, group) then
++            rows[#rows + 1] = {
++                index = index, name = component.componentName, className = component.componentType,
++                meshPath = component.meshPath, meshAppearance = component.meshAppearance,
++                chunkMask = ComponentExports.chunkDecimal(component.chunkMask), category = component.category,
++            }
++        end
++    end
++    return snapshot, rows
++end
++
++local function writeComponentExport(target, kind, extension, filtered, serialize)
++    local snapshot, rows = exportSnapshot(target, filtered)
++    local content = serialize(snapshot, rows)
++    local stem = tostring(snapshot.recordID or snapshot.className or 'Entity'):gsub('[^%w_%-]', '_'):sub(1, 80)
++    local timestamp = os.date('%Y%m%d_%H%M%S')
++    for index = 0, 999 do
++        local suffix = index == 0 and '' or '_' .. index
++        local path = ('%s/../../Exports/%s_%s_%s%s.%s'):format(modulePath, stem, timestamp, kind, suffix, extension)
++        local existing = io.open(path, 'rb')
++        if existing then
++            existing:close()
++        else
++            local file, openError = io.open(path, 'wb')
++            if not file then error(openError) end
++            local written, writeError = file:write(content)
++            local closed, closeError = file:close()
++            if not written then error(writeError) end
++            if not closed then error(closeError) end
++            return 'Saved to Exports/' .. path:match('[^/]+$')
++        end
++    end
++    error('No free export filename')
++end
++
++local function exportJson(snapshot, rows)
++    local document = ComponentExports.document(snapshot, rows)
++    document.modBuild = '11'
++    return ComponentExports.json(document)
++end
++
++local exportFormats = {
++    { 'JSON (all components)', 'all', 'json', false, exportJson },
++    { 'JSON (filtered components)', 'filtered', 'json', true, exportJson },
++    { 'CSV (filtered components)', 'components', 'csv', true, function(_, rows) return ComponentExports.csv(rows) end },
++    { 'TXT (filtered components)', 'components', 'txt', true, ComponentExports.txt },
++    { 'Mesh List (filtered components)', 'meshes', 'txt', true, function(_, rows) return ComponentExports.meshList(rows) end },
++    { 'WolvenKit discovery manifest', 'wolvenkit', 'json', false,
++        function(snapshot, rows) return ComponentExports.json(ComponentExports.wolvenkit(snapshot, rows)) end },
++}
++
++local function runComponentExportAction(target, callback)
++    local ok, message = pcall(callback, target)
++    viewState.componentExportStatus = {
++        id = tostring(target.entityID), text = ok and message or ('Action failed: ' .. tostring(message)),
++    }
++    if not ok then print('[RedHotTools][Export] ' .. tostring(message)) end
++end
++
++makeComponentExportAction = function(target)
++    local items = {
++        { label = 'Copy entity summary', callback = function(data)
++            local v = ComponentExports.value
++            ImGui.SetClipboardText(('Name: %s\nClass: %s\nEntity ID: %s\nRecord ID: %s\nAppearance: %s'):format(
++                v(data.entityName), v(data.entityType), v(data.entityID), v(data.recordID), v(data.appearanceName)))
++            return 'Entity summary copied'
++        end },
++    }
++    if target.hasComponents then
++        table.insert(items, { label = 'Copy filtered components', callback = function(data)
++            local snapshot, rows = exportSnapshot(data, true)
++            ImGui.SetClipboardText(ComponentExports.txt(snapshot, rows))
++            return 'Filtered components copied'
++        end })
++        for _, format in ipairs(exportFormats) do
++            local label, kind, extension, filtered, serialize = unpack(format)
++            table.insert(items, { label = label, callback = function(data)
++                return writeComponentExport(data, kind, extension, filtered, serialize)
++            end })
++        end
++    end
++    return { type = 'menu', label = 'Copy and export', id = 'CopyExport:' .. tostring(target.entityID),
++        items = items, callback = runComponentExportAction }
++end
++
++function view.drawComponents(components, group)
+     local toggleX, labelWidth
+ 
+     for _, componentData in ipairs(components) do
+-        if componentData.filtered ~= false then
++        if componentVisible(componentData, group or ComponentGroup['All Components']) then
+             ImGui.BeginGroup()
+ 
+             if toggleX == nil or labelWidth == nil then
+@@ -2600,7 +3040,21 @@ end
+ function view.drawExtras(targetData)
+     if targetData.hasComponents then
+         if view.drawExtraTreeNode('Components', targetData.numFilteredComponents, targetData.numComponents) then
+-            view.drawComponents(targetData.components)
++            local group = ComponentGroup['All Components']
++            if targetData.entityType == 'NPCPuppet' or targetData.entityType == 'PlayerPuppet' then
++                local index, changed = ImGui.Combo('Component group##Components', ComponentGroup.values[viewState.componentGroup] - 1,
++                    componentGroupOptions, #componentGroupOptions)
++                if changed then
++                    viewState.componentGroup = ComponentGroup.values[index + 1]
++                end
++                group = activeComponentGroup(targetData)
++                local visible = 0
++                for _, component in ipairs(targetData.components) do
++                    if componentVisible(component, group) then visible = visible + 1 end
++                end
++                ImGui.Text(('%d / %d components'):format(visible, targetData.numComponents))
++            end
++            view.drawComponents(targetData.components, group)
+             ImGui.TreePop()
+         end
+     end
+@@ -2718,7 +3172,19 @@ function view.drawFieldset(targetData, withSeparators, withExtras, withExtrasFra
+                 end
+             end
+ 
+-            if action.type == 'button' then
++            if action.type == 'menu' then
++                if inline then ImGui.SameLine() end
++                local label = action.label .. '##' .. action.id
++                if ImGui.Button(label) then ImGui.OpenPopup(label) end
++                if ImGui.BeginPopup(label) then
++                    local selected
++                    for _, item in ipairs(action.items) do
++                        if ImGui.MenuItem(item.label) then selected = item end
++                    end
++                    ImGui.EndPopup()
++                    if selected then action.callback(targetData, selected.callback) end
++                end
++            elseif action.type == 'button' then
+                 if inline then
+                     ImGui.SameLine()
+                 end
+@@ -2738,11 +3204,18 @@ function view.drawFieldset(targetData, withSeparators, withExtras, withExtrasFra
+ 
+         ImGui.PopStyleVar()
+     end
++
++    local status = viewState.componentExportStatus
++    if withExtras and status and status.id == tostring(targetData.entityID) then
++        ImGui.TextWrapped(status.text)
++    end
+ end
+ 
+ -- GUI :: Inspector --
+ 
+ function view.drawInspectorContent(isModal)
++    local selected = inspector.active and inspector.results[inspector.active]
++    inspectTrace('render', selected and (tostring(selected.hash) .. ':' .. tostring(selected.entityType or selected.nodeType)) or 'no active target')
+     ImGui.Text(view.targetingModeOptions[TargetingMode.values[userState.targetingMode]])
+ 
+     if inspectionSystem:GetStreamingOverrideState() then
+@@ -3085,8 +3558,14 @@ function view.drawWatcherContent()
+ 
+         ImGui.BeginChildFrame(1, 0, ImGuiEx.GetContentRegionAvailHeight())
+ 
+-        for _, result in pairs(watcher.results) do
+-            if ImGui.TreeNodeEx(result.description, ImGuiTreeNodeFlags.SpanFullWidth) then
++        for key, result in pairs(watcher.results) do
++            local target = watcher.targets[key]
++            if target and not target.watchShown then
++                watcher.trace('render row ' .. key .. ' class=' .. tostring(result.entityType))
++                target.watchShown = true
++            end
++            local label = result.description or key
++            if ImGui.TreeNodeEx(label .. '###WatchEntity:' .. key, ImGuiTreeNodeFlags.SpanFullWidth) then
+                 view.drawFieldset(result, false, true, false)
+                 ImGui.TreePop()
+             end
+@@ -3444,7 +3923,9 @@ function view.getScreenDescriptor(camera)
+ end
+ 
+ function view.getProjectedPoint(screen, point, clamp)
+-    local projected = inspectionSystem:ProjectWorldPoint(point)
++    local projected = referenceTrace.call('ProjectWorldPoint', function()
++        return inspectionSystem:ProjectWorldPoint(point)
++    end)
+ 
+     local result = {
+         x = projected.x,
+@@ -4122,6 +4603,7 @@ function view.onDraw()
+ 
+     view.initializeStyle()
+ 
++    referenceTrace.edge('enter render')
+     if viewState.isConsoleOpen then
+         if userState.isModuleActive and viewState.isWindowExpanded then
+             view.drawProjections()
+@@ -4131,6 +4613,7 @@ function view.onDraw()
+         view.drawProjections()
+         view.drawOnScreenWindow()
+     end
++    referenceTrace.edge('leave render')
+ end
+ 
+ function view.onOverlayOpen()
